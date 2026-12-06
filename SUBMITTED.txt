@@ -1,0 +1,6 @@
+submission: 01a2492b-8f8a-7090-b500-bbe4cca8be02
+competition: rubiks-cube-solver-01-run-20261206
+title: Sixfold Cube
+commit: b849e1c307bdbb551f428916147cdf20c01eed97
+practice score: 768500 (house baseline 585405)
+owner view: checked, 0 failed
