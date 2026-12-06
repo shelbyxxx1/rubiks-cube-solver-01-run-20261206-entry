@@ -777,9 +777,6 @@ class Search {
     this.edges[0].set(cube.ep);
     this.faceOrder = Array.from({ length: 6 }, (_, face) => (face + order) % 6);
     this.rootOrder = this.faceOrder.flatMap(face => [face * 3, face * 3 + 1, face * 3 + 2]);
-    this.debugDepths = [];
-    this.arrivals = 0;
-    this.phase2Nodes = 0;
   }
 
   phase2(corners, edges, middle, remaining, lastFace, depth) {
@@ -810,7 +807,6 @@ class Search {
   }
 
   finish(lastFace) {
-    this.arrivals++;
     if (this.depth1 && (lastFace === 0 || lastFace === 3 || this.path[this.depth1 - 1] % 3 === 1)) return false;
     for (let depth = this.validDepth; depth < this.depth1; depth++) {
       const turn = moves[this.path[depth]];
@@ -826,9 +822,7 @@ class Search {
     const edges = permutationRank(this.edges[this.depth1], 8);
     lower = Math.max(lower, edgeMiddlePrune[edges * 24 + middle]);
     for (let depth2 = lower; depth2 <= upper; depth2++) {
-      const before = this.nodes;
       const found = this.phase2(corners, edges, middle, depth2, lastFace, this.depth1);
-      this.phase2Nodes += this.nodes - before;
       if (found) return this.first;
       if (this.nodes > this.budget) return false;
     }
@@ -872,18 +866,9 @@ class Search {
     const flip = flipCoordinate(this.cube.eo);
     const slice = sliceCoordinate(this.cube.ep);
     const corner = permutationRank(this.cube.cp);
-    if (tuning.rootSort) {
-      const costs = this.rootOrder.map(move => {
-        const nextTwist = twistMove[twist * 18 + move];
-        return { move, cost: 2 * cornerDepth(allCornerMove[corner * 18 + move], nextTwist) + subgroupDepth(nextTwist, flipMove[flip * 18 + move], sliceMove[slice * 18 + move]) };
-      });
-      costs.sort((left, right) => left.cost - right.cost);
-      this.rootOrder = costs.map(entry => entry.move);
-    }
     const lower = Math.max(twistPrune[twist], flipPrune[flip], slicePrune[slice], twistSlicePrune[twist * 495 + slice], flipSlicePrune[flip * 495 + slice], subgroupDepth(twist, flip, slice));
     const fullBudget = this.budget;
     for (this.depth1 = Math.max(lower, this.minPhase1); this.depth1 <= Math.min(this.maxPhase1, this.total); this.depth1++) {
-      const before = this.nodes;
       let found;
       if (kernel) {
         activeSearch = this;
@@ -896,7 +881,6 @@ class Search {
         this.nodes = kernel.nodes.value;
         this.total = kernel.total.value;
       } else found = this.phase1(twist, flip, slice, corner, this.depth1, -1, 0);
-      this.debugDepths.push({ depth: this.depth1, nodes: this.nodes - before });
       if (found) break;
       if (this.nodes > fullBudget) break;
     }
@@ -904,11 +888,10 @@ class Search {
   }
 }
 
-const tuning = {};
-const initialBudget = 4000000;
-const shorteningBudgets = [1000000, 2000000];
-const premoveBudget = 150000;
-const doublePremoveBudget = 24000;
+const initialBudget = 200000;
+const shorteningBudgets = [100000, 1200000];
+const premoveBudget = 70000;
+const doublePremoveBudget = 12000;
 const fallbackBudget = 20000000;
 
 function testKernel() {
@@ -943,66 +926,41 @@ function solve(text, cube) {
     sequence = normalizeMoves(sequence);
     if (sequence.length <= 22 && (!best || sequence.length < best.length) && verify(text, cube, sequence)) best = sequence;
   };
-  const attempt = (search, view, label) => {
+  const attempt = (search, view) => {
     accept(search.run(), view);
     return search.nodes;
   };
   let remaining = initialBudget;
   for (let total = 16; total <= 22 && !best && remaining > 0; total++) {
-    for (let depth = 0; depth <= (tuning.initialDepth ?? 14) && remaining > 0 && !best; depth++) {
+    for (let depth = 0; depth <= 14 && remaining > 0 && !best; depth++) {
       for (let index = 0; index < views.length && remaining > 0; index++) {
         const search = new Search(views[index].cube, total, remaining, true, 0, depth, depth);
-        remaining -= attempt(search, views[index], `initial-${total}-depth${depth}-view${index}`);
+        remaining -= attempt(search, views[index]);
       }
     }
   }
   for (let pass = 0; pass < shorteningBudgets.length; pass++) {
     for (let index = 0; index < views.length; index++) {
       const view = views[(index + pass * 3) % views.length];
-      const search = new Search(view.cube, best ? best.length - 1 : 22, shorteningBudgets[pass], false, pass * 3, tuning.maxDepth ?? 14, tuning.minDepth?.[pass] ?? 0);
-      attempt(search, view, `shorten-${pass}-view${(index + pass * 3) % views.length}`);
+      const search = new Search(view.cube, best ? best.length - 1 : 22, shorteningBudgets[pass], false, pass * 3, 17, pass === 0 ? 0 : 13);
+      attempt(search, view);
     }
   }
-  for (const order of tuning.premoveOrders ?? [0]) {
   for (const premove of [3, 6, 12, 15]) {
     for (const base of views) {
       const view = { ...base, cube: multiply(moves[premove], base.cube), premoves: [premove] };
-      const search = new Search(view.cube, best ? best.length - (tuning.premoveMargin ?? 1) : 22, premoveBudget, false, order, tuning.premoveDepth?.[1] ?? 12, tuning.premoveDepth?.[0] ?? 0);
-      attempt(search, view, `premove-${premove}-view${views.indexOf(base)}-order${order}`);
+      const search = new Search(view.cube, best ? best.length - 1 : 22, premoveBudget, false, 0, 14, 9);
+      attempt(search, view);
     }
   }
-  }
-  for (const order of tuning.doubleOrders ?? [0]) {
   for (const first of [3, 5, 6, 8, 12, 14, 15, 17]) {
     for (let second = 0; second < 18; second++) {
       if (moveFaces[first] === moveFaces[second] || moveFaces[second] === moveFaces[first] - 3) continue;
       const prefix = multiply(moves[first], moves[second]);
       for (const base of views) {
-        if (tuning.stopAt && best && best.length <= tuning.stopAt) break;
         const view = { ...base, cube: multiply(prefix, base.cube), premoves: [first, second] };
-        const budget = tuning.hardDouble && (!best || best.length > 18) ? tuning.hardDouble : doublePremoveBudget;
-        const search = new Search(view.cube, tuning.doubleTotal ?? (best ? best.length - (tuning.doubleMargin ?? 2) : 21), budget, tuning.doubleFirst ?? true, order, tuning.doubleDepth?.[1] ?? 12, tuning.doubleDepth?.[0] ?? 0);
-        attempt(search, view, `double-${first}-${second}-view${views.indexOf(base)}-order${order}`);
-      }
-    }
-  }
-  }
-  if (tuning.triple) {
-    for (const first of [3, 6, 12, 15]) {
-      for (let second = 0; second < 18; second++) {
-        if (moveFaces[first] === moveFaces[second] || moveFaces[second] === moveFaces[first] - 3) continue;
-        const pair = multiply(moves[first], moves[second]);
-        for (let third = 0; third < 18; third++) {
-          if (moveFaces[second] === moveFaces[third] || moveFaces[third] === moveFaces[second] - 3) continue;
-          const prefix = multiply(pair, moves[third]);
-          for (const base of views) {
-            if (best && best.length <= (tuning.tripleTarget ?? 16)) break;
-            const view = { ...base, cube: multiply(prefix, base.cube), premoves: [first, second, third] };
-            const total = (tuning.tripleTarget ?? 16) - 3;
-            const search = new Search(view.cube, total, tuning.triple, true, 0, tuning.tripleDepth?.[1] ?? total, tuning.tripleDepth?.[0] ?? 12);
-            attempt(search, view, `triple-${first}-${second}-${third}-view${views.indexOf(base)}`);
-          }
-        }
+        const search = new Search(view.cube, best ? best.length - 2 : 21, doublePremoveBudget, true, 0, 15, 10);
+        attempt(search, view);
       }
     }
   }
@@ -1010,7 +968,7 @@ function solve(text, cube) {
     for (let rescueAttempt = 0; !best; rescueAttempt++) {
       const view = views[rescueAttempt % 6];
       const search = new Search(view.cube, 22, fallbackBudget * (1 + ((rescueAttempt / 6) | 0)), true, 0);
-      attempt(search, view, `rescue-view${rescueAttempt % 6}`);
+      attempt(search, view);
     }
   }
   if (!verify(text, cube, best)) throw new Error('Solution failed dual verification');
